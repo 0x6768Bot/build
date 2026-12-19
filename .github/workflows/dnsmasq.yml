@@ -50,6 +50,7 @@ jobs:
 
       - name: Build
         run: |
+          set -euo pipefail
           cd src
           make -j"$(nproc)" \
             CC=musl-gcc \
@@ -58,24 +59,23 @@ jobs:
             COPTS="-DNO_LUA -DNO_DBUS -DNO_CAP -DNO_NLS -DNO_IDN" \
             LIBS=""
 
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp src/dnsmasq "$GITHUB_WORKSPACE/out/dnsmasq-aarch64-musl-static"
+          strip "$GITHUB_WORKSPACE/out/dnsmasq-aarch64-musl-static" || true
+          ls -lh "$GITHUB_WORKSPACE/out/"
+
       - name: Verify static
         run: |
-          cd src
-          file dnsmasq
-          if readelf -d dnsmasq 2>/dev/null | grep -Eq 'NEEDED|INTERP'; then
+          set -euo pipefail
+          BIN="$GITHUB_WORKSPACE/out/dnsmasq-aarch64-musl-static"
+          file "$BIN"
+          if readelf -d "$BIN" 2>/dev/null | grep -Eq 'NEEDED|INTERP'; then
             echo "::error::binary is dynamically linked"
-            readelf -d dnsmasq
+            readelf -d "$BIN"
             exit 1
           fi
           echo "static OK"
-          ls -lh dnsmasq
-
-      - name: Package
-        run: |
-          mkdir -p out
-          cp src/dnsmasq out/dnsmasq-aarch64-musl-static
-          strip out/dnsmasq-aarch64-musl-static || true
-          ls -lh out/
+          "$BIN" --version || true
 
       - name: Upload
         uses: actions/upload-artifact@v6
