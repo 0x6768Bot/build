@@ -1,0 +1,46 @@
+name: Build static dnsmasq for aarch64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget xz-utils make git
+
+      - name: Fetch aarch64 musl cross toolchain
+        run: |
+          wget -q https://musl.cc/aarch64-linux-musl-cross.tgz
+          tar xzf aarch64-linux-musl-cross.tgz
+          echo "$PWD/aarch64-linux-musl-cross/bin" >> $GITHUB_PATH
+
+      - name: Clone dnsmasq
+        run: |
+          git clone --depth 1 https://thekelleys.org.uk/git/dnsmasq.git src || \
+          git clone --depth 1 https://github.com/imp/dnsmasq.git src
+
+      - name: Build
+        run: |
+          cd src
+          make CC=aarch64-linux-musl-gcc \
+               CFLAGS="-Os -static" \
+               LDFLAGS="-static" \
+               COPTS="-DHAVE_DHCP -DHAVE_DHCP6 -DHAVE_TFTP" \
+               -j$(nproc)
+
+      - name: Verify
+        run: |
+          cd src
+          file dnsmasq
+          ls -lh dnsmasq
+          aarch64-linux-musl-readelf -h dnsmasq | grep Machine
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnsmasq-aarch64-static
+          path: src/dnsmasq
