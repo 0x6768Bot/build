@@ -10,34 +10,66 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools make git
+          sudo apt-get install -y \
+            musl-tools make git file \
+            linux-libc-dev libcap-dev
+
+      - name: Prepare musl kernel headers
+        run: |
+          mkdir -p "$PWD/kinclude"
+          cp -r /usr/include/linux "$PWD/kinclude/"
+          cp -r /usr/include/asm-generic "$PWD/kinclude/" 2>/dev/null || true
+          cp -r /usr/include/asm "$PWD/kinclude/" 2>/dev/null || true
 
       - name: Clone dnsmasq
         run: |
           rm -rf src
           git clone --depth 1 https://thekelleys.org.uk/git/dnsmasq.git src || \
-          git clone --depth 1 https://github.com/imp/dnsmasq.git src
+            git clone --depth 1 https://github.com/imp/dnsmasq.git src
+
+      - name: Patch for musl
+        run: |
+          cd src
+          if ! grep -q 'IN6_ARE_ADDR_EQUAL' src/dnsmasq.h; then
+            cat >> src/dnsmasq.h <<'EOF'
+
+          #ifndef IN6_ARE_ADDR_EQUAL
+          #define IN6_ARE_ADDR_EQUAL(a, b) (memcmp((a), (b), sizeof(struct in6_addr)) == 0)
+          #endif
+          EOF
+          fi
 
       - name: Build
         run: |
           cd src
-          make CC=musl-gcc \
-               CFLAGS="-Os" \
-               LDFLAGS="-static" \
-               -j$(nproc)
+          make -j"$(nproc)" \
+            CC=musl-gcc \
+            CFLAGS="-Os -I$PWD/../kinclude" \
+            LDFLAGS="-static" \
+            COPTS="-DNO_LUA -DNO_DBUS" \
+            LIBS="-lcap"
 
-      - name: Verify
+      - name: Verify static
         run: |
           cd src
           file dnsmasq
-          readelf -h dnsmasq | grep Machine
-          if readelf -d dnsmasq | grep -E 'NEEDED|INTERP'; then
-            echo "NOT static!"; exit 1
+          if readelf -d dnsmasq 2>/dev/null | grep -Eq 'NEEDED|INTERP'; then
+            echo "::error::binary is dynamically linked"
+            readelf -d dnsmasq
+            exit 1
           fi
+          echo "static OK"
           ls -lh dnsmasq
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp src/dnsmasq out/dnsmasq-aarch64-musl-static
+          strip out/dnsmasq-aarch64-musl-static || true
+          ls -lh out/
 
       - name: Upload
         uses: actions/upload-artifact@v6
         with:
-          name: dnsmasq-aarch64-static
-          path: src/dnsmasq
+          name: dnsmasq-aarch64-musl-static
+          path: out/dnsmasq-aarch64-musl-static
