@@ -2,6 +2,14 @@ name: Build static dnsmasq for aarch64
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (留空则用日期时间)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -77,8 +85,27 @@ jobs:
           echo "static OK"
           "$BIN" --version || true
 
-      - name: Upload
-        uses: actions/upload-artifact@v6
+      - name: Compute tag
+        id: meta
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="dnsmasq-aarch64-$(date -u +%Y%m%d-%H%M%S)"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Using tag: $TAG"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: dnsmasq-aarch64-musl-static
-          path: out/dnsmasq-aarch64-musl-static
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          body: |
+            Static aarch64 dnsmasq built with musl.
+
+            - Target: aarch64 (ARM64), statically linked, no runtime deps
+            - Features: DHCP, DHCPv6, TFTP, DNS
+            - Disabled: Lua, DBus, CAP, NLS, IDN
+          files: out/dnsmasq-aarch64-musl-static
+          draft: false
+          prerelease: false
