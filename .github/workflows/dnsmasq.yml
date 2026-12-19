@@ -11,15 +11,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            musl-tools make git file \
-            linux-libc-dev libcap-dev
+            musl-tools make git file linux-libc-dev
 
       - name: Prepare musl kernel headers
         run: |
-          mkdir -p "$PWD/kinclude"
-          cp -r /usr/include/linux "$PWD/kinclude/"
-          cp -r /usr/include/asm-generic "$PWD/kinclude/" 2>/dev/null || true
-          cp -r /usr/include/asm "$PWD/kinclude/" 2>/dev/null || true
+          set -euo pipefail
+          KI="$PWD/kinclude"
+          mkdir -p "$KI"
+
+          cp -r /usr/include/linux       "$KI/"
+          cp -r /usr/include/asm-generic "$KI/"
+
+          if [ -d /usr/include/asm ]; then
+            cp -r /usr/include/asm "$KI/"
+          elif [ -d /usr/include/aarch64-linux-gnu/asm ]; then
+            cp -r /usr/include/aarch64-linux-gnu/asm "$KI/"
+          else
+            echo "::error::asm headers not found"
+            exit 1
+          fi
+
+          for h in linux/version.h linux/sockios.h asm/bitsperlong.h asm/types.h asm-generic/int-ll64.h; do
+            test -f "$KI/$h" || { echo "::error::missing $h"; exit 1; }
+          done
+          echo "kernel headers ready: $(find "$KI" -type f | wc -l) files"
 
       - name: Clone dnsmasq
         run: |
@@ -30,24 +45,18 @@ jobs:
       - name: Patch for musl
         run: |
           cd src
-          if ! grep -q 'IN6_ARE_ADDR_EQUAL' src/dnsmasq.h; then
-            cat >> src/dnsmasq.h <<'EOF'
-
-          #ifndef IN6_ARE_ADDR_EQUAL
-          #define IN6_ARE_ADDR_EQUAL(a, b) (memcmp((a), (b), sizeof(struct in6_addr)) == 0)
-          #endif
-          EOF
-          fi
+          grep -q 'IN6_ARE_ADDR_EQUAL' dnsmasq.h || \
+            printf '\n#ifndef IN6_ARE_ADDR_EQUAL\n#define IN6_ARE_ADDR_EQUAL(a,b) (memcmp((a),(b),sizeof(struct in6_addr))==0)\n#endif\n' >> dnsmasq.h
 
       - name: Build
         run: |
           cd src
           make -j"$(nproc)" \
             CC=musl-gcc \
-            CFLAGS="-Os -I$PWD/../kinclude" \
+            CFLAGS="-Os -isystem ${{ github.workspace }}/kinclude" \
             LDFLAGS="-static" \
-            COPTS="-DNO_LUA -DNO_DBUS" \
-            LIBS="-lcap"
+            COPTS="-DNO_LUA -DNO_DBUS -DNO_CAP -DNO_NLS -DNO_IDN" \
+            LIBS=""
 
       - name: Verify static
         run: |
